@@ -1,0 +1,118 @@
+Email Subscription Parser - Backend Implementation Plan (Revised)
+
+Scope
+- Deliver a FastAPI backend that ingests Gmail receipts, normalises vendors, records charges, and exposes analytics-ready endpoints.
+- Build in phases so each milestone is independently verifiable and deployable.
+- Defer optional/production hardening (Stripe billing, advanced analytics) to stretch goals once the core flow is stable.
+
+Dependencies & Tooling
+- Python 3.10+, virtualenv
+- Supabase project with SQL access (Postgres + storage)
+- Gmail API credentials (OAuth client ID/secret)
+- Redis (Docker or local)
+- Optional but recommended: Docker Compose for local orchestration
+
+Phase 0 - Repo Hygiene & Configuration
+~~0.1 Replace committed secrets:~~
+     - Rotate all keys currently in `env`, move them to a secure store.
+     - Create `.env.example` with placeholder values only.
+     - Add `.env` to `.gitignore` (Python template + logs/models).
+     ~~Acceptance: `git status` shows no tracked secrets; `cat .env.example` contains no production keys.~~
+~~0.2 Rename `env` -> `.env` **after** sanitising, update documentation (`QUICKSTART.md`).~~
+~~0.3 Create `scripts/check_env.py` to validate required environment variables at startup.~~
+
+Phase 1 - Project Scaffolding
+~~1.1 Create Python package skeleton:~~
+     - `app/__init__.py`, `app/main.py`, `app/config.py` using `pydantic-settings`.
+     - `app/utils/logger.py`, `app/utils/encryption.py` (Fernet wrapper with configurable key).
+~~1.2 Add `app/services/supabase.py` for a reusable Supabase client (per QUICKSTART guidance).~~
+~~1.3 Wire FastAPI app with CORS, health endpoint, and dependency injection stubs.~~
+     ~~Acceptance: `uvicorn app.main:app --reload` loads; `curl /health` returns 200.~~
+~~1.4 Add pytest + basic unit tests for config loading, logger, encryption.~~
+
+Phase 2 - Database Layer
+~~2.1 Capture SQL schema in `scripts/init_db.sql` (vendors, charges, emails enhancements, subscriptions, oauth_tokens, fx_rates, analytics functions).~~
+~~2.2 Write `scripts/init_db.py` to run the SQL against Supabase via PostgREST.~~
+~~2.3 Implement repositories under `app/db/repositories/` (user, oauth_token, email, vendor, charge, subscription) using Supabase client wrappers.~~
+~~2.4 Define Pydantic schemas in `app/schemas/` for each repository.~~
+     ~~Acceptance: `pytest tests/db` with Supabase test credentials passes; running `python scripts/init_db.py` reports success.~~
+
+Phase 3 - Authentication & User Management
+~~3.1 Implement `app/core/security.py` (password hashing via passlib, JWT utilities via jose).~~
+~~3.2 Build `app/api/deps.py` for JWT-protected routes (loads user via repository).~~
+~~3.3 Implement `app/api/v1/auth.py` (register/login) and hook router in `app/main.py`.~~
+~~3.4 Add integration tests using FastAPI `TestClient` with an in-memory token fixture.~~
+     ~~Acceptance: `pytest tests/api/test_auth.py` green; manual `curl` register/login works.~~
+
+Phase 4 - Gmail OAuth & Message Ingestion (Sync-only)
+~~4.1 Create `app/core/gmail_client.py` to handle OAuth URL generation, token exchange, history-based sync (no Celery yet).~~
+~~4.2 Implement `app/api/v1/gmail.py` endpoints:~~
+     ~~- `GET /oauth/authorize`~~
+     ~~- `GET /oauth/callback`~~
+     ~~- `POST /sync` (synchronous fetch/write for now).~~
+~~4.3 Store tokens encrypted via `oauth_token` repository; update user with `history_id`.~~
+~~4.4 Add mocked Gmail client tests (using `responses` or custom fixtures) to avoid external calls.~~
+     ~~Acceptance: `pytest tests/integration/test_gmail_flow.py` passes; manual OAuth works end-to-end.~~
+
+Phase UI - Frontend Experience (React/Vite)
+~~UI.1 Stand up Vite + React project with routing, theming, and shared layout components.~~
+~~UI.2 Implement authentication flows (login, registration, password reset) wired to FastAPI endpoints.~~
+~~UI.3 Build dashboard views with analytics cards, subscription tables, and sync controls fed by API mock data.~~
+~~UI.4 Integrate React Query for data fetching/mutations and toast notifications for UX feedback.~~
+~~UI.5 Add settings/profile screen, guarded routes, and local storage token handling to mirror backend auth.~~
+
+Phase 5 - Asynchronous Processing Foundation
+5.1 Introduce Redis-backed Celery (`app/workers/celery_app.py`, `app/workers/__init__.py`).
+5.2 Refactor `POST /sync` to enqueue messages, returning job IDs.
+5.3 Implement Celery tasks pipeline skeleton (`ingest_email`, `classify_email`, `parse_receipt`, `upsert_vendor`, `record_charge`) with mock implementations initially.
+5.4 Provide local orchestration docs (`docker-compose.yml` optional) to run API + worker + Redis.
+     Acceptance: Start worker (`celery -A app.workers.celery_app worker -Q emails -l info`) and API; enqueue mock message, observe task chain completing.
+
+Phase 6 - ML & Parsing
+6.1 Set up `app/ml/` package with `train.py`, `models/` directory, and versioned model loader `app/core/ml_classifier.py`.
+6.2 Implement `app/core/receipt_parser.py` using BeautifulSoup/dateparser with "no defaults" discipline.
+6.3 Build CLI `scripts/train_model.py` that trains on labelled data and persists model artefacts.
+6.4 Add unit tests covering classifier prediction stub (with sample model) and parser edge cases (10+ fixtures to ensure >90% extraction success locally).
+     Acceptance: `python scripts/train_model.py` outputs F1 score >= 0.85 on validation sample; parser tests pass.
+
+Phase 7 - Vendor Resolution & Charge Recording
+7.1 Implement `app/core/vendor_resolver.py` using RapidFuzz with 85% threshold and domain fallbacks.
+7.2 Finalise Celery tasks to use real parser + classifier; ensure `ingest_email` enforces body hash idempotency.
+7.3 Extend repositories for charge/subscription upsert logic and ensure Supabase RPC (`get_monthly_charges`) is callable.
+7.4 Write integration test that processes a synthetic email through the full pipeline and asserts resulting charge + vendor record integrity.
+
+Phase 8 - Analytics & Currency Services
+8.1 Implement `app/services/currency.py` and `scripts/sync_fx_rates.py` (fetch via exchangerate.host, upsert into `fx_rates`).
+8.2 Create analytics schemas + router (`app/schemas/analytics.py`, `app/api/v1/analytics.py`) exposing monthly and yearly spend endpoints.
+8.3 Add tests that mock Supabase RPC responses and currency conversion.
+8.4 Document cron/APScheduler setup for daily FX sync.
+     Acceptance: `curl /api/v1/analytics/monthly-spend/{year}/{month}` returns expected aggregation; rate conversion works with fixture data.
+
+Phase 9 - Subscriptions & Stripe (Stretch Goal)
+9.1 Build `app/services/stripe_service.py`, webhook handler `app/api/v1/stripe.py`, and subscription CRUD endpoints.
+9.2 Sync Stripe subscription events into Supabase, linking to vendors and charges where applicable.
+9.3 Add Resend-based notification stubs if required.
+     Acceptance: Stripe test webhook populates subscription, cancellation endpoint updates status; regression tests remain green.
+
+Cross-cutting Quality Gates
+- Each phase completes with `pytest` suite + `make lint` (if using Ruff/Black) before moving on.
+- Maintain CHANGELOG or progress log per phase.
+- Before deploying, run Phase 10 checklist (below).
+
+Phase 10 - Final Verification & Deployment Prep
+10.1 Provision staging environment (.env.staging, Supabase staging, Redis/worker deployment).
+10.2 Execute end-to-end scenario:
+      - Register user -> OAuth connect -> Enqueue sync -> Inspect Celery logs -> Verify charges, subscriptions, analytics responses.
+10.3 Load test Gmail sync with 100 mock emails to confirm 100 emails/min throughput.
+10.4 Update documentation (`QUICKSTART.md`, README) with any deviations and deployment steps.
+
+Runbook Reference
+- Local dev: `python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt`
+- Services: `redis-server`, `celery -A app.workers.celery_app worker -Q emails -l info`, `uvicorn app.main:app --host 0.0.0.0 --port 8000`
+- Daily job: `python scripts/sync_fx_rates.py` (schedule via cron or APScheduler).
+
+Key Metrics Targets
+- Gmail ingestion idempotency verified (no duplicate charges for same body hash).
+- Parser accuracy: >=90% on curated sample.
+- ML classifier F1 >=0.85 on validation set.
+- API latency <200ms (p95) for analytics endpoints under nominal load.

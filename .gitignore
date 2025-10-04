@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.dylib
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Environment & secrets
+.env
+.env.*
+.envrc
+*.local
+*.secrets
+.env.example.local
+
+# Logs & temp
+logs/
+*.log
+
+# Data & models
+app/ml/models/
+*.sqlite3
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Coverage / testing
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+
+# Tooling
+node_modules/
+.cache/
+
+supabase/.temp/
